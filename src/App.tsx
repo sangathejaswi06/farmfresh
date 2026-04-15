@@ -1,5 +1,4 @@
 import React, { useState, useEffect, useMemo, Component, ErrorInfo, ReactNode } from 'react';
-import { auth, createUserWithEmailAndPassword, signInWithEmailAndPassword, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged, sendPasswordResetEmail } from './firebase';
 import { motion, AnimatePresence } from 'motion/react';
 import { QRCodeSVG } from 'qrcode.react';
 import { 
@@ -174,22 +173,23 @@ interface Notification {
   createdAt: string;
 }
 
-// JSON Database Service
-const jsonDb = {
-  async readAll() {
-    const res = await fetch('/api/db');
-    return res.json();
+// Local Storage Database Service
+const localDb = {
+  readAll() {
+    const data = localStorage.getItem('farmfresh_db');
+    return data ? JSON.parse(data) : { users: [], products: [], orders: [], notifications: [] };
   },
-  async read(collection: string) {
-    const db = await this.readAll();
+  saveAll(db: any) {
+    localStorage.setItem('farmfresh_db', JSON.stringify(db));
+  },
+  read(collection: string) {
+    const db = this.readAll();
     return db[collection] || [];
   },
-  async update(collection: string, data: any) {
-    await fetch(`/api/db/collection/${collection}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(data),
-    });
+  update(collection: string, data: any) {
+    const db = this.readAll();
+    db[collection] = data;
+    this.saveAll(db);
   }
 };
 
@@ -207,11 +207,10 @@ export default function App() {
   const [isCodSuccess, setIsCodSuccess] = useState(false);
   const [toast, setToast] = useState<{ message: string, type: 'success' | 'error' } | null>(null);
 
-  // Sync with JSON DB
-  const syncDb = async () => {
+  // Sync with Local DB
+  const syncDb = () => {
     try {
-      const res = await fetch('/api/db');
-      const data = await res.json();
+      const data = localDb.readAll();
       setProducts(data.products || []);
       setOrders(data.orders || []);
       setNotifications(data.notifications || []);
@@ -225,7 +224,7 @@ export default function App() {
         }
       }
     } catch (err) {
-      console.error("Failed to sync with JSON DB:", err);
+      console.error("Failed to sync with Local DB:", err);
     } finally {
       setLoading(false);
     }
@@ -248,19 +247,19 @@ export default function App() {
   }, [toast]);
 
   const updateDbCollection = async (collectionName: string, data: any) => {
-    await jsonDb.update(collectionName, data);
-    await syncDb();
+    localDb.update(collectionName, data);
+    syncDb();
   };
 
   const handleUpdateUser = async (updatedUser: UserProfile) => {
-    const allUsers = await jsonDb.read('users');
+    const allUsers = localDb.read('users');
     const updatedUsers = allUsers.map((u: any) => u.uid === updatedUser.uid ? updatedUser : u);
     await updateDbCollection('users', updatedUsers);
     setUser(updatedUser);
   };
 
   const createNotification = async (userId: string, title: string, message: string, type: Notification['type'], orderId?: string) => {
-    const allNotifications = await jsonDb.read('notifications');
+    const allNotifications = localDb.read('notifications');
     const newNotification: Notification = {
       id: `notif-${Math.random().toString(36).substr(2, 9)}`,
       userId,
@@ -344,58 +343,39 @@ export default function App() {
   }, [status, user]);
 
   const handleGoogleLogin = async (role: 'farmer' | 'customer'): Promise<string | null> => {
-    const provider = new GoogleAuthProvider();
     try {
-      const result = await signInWithPopup(auth, provider);
-      const firebaseUser = result.user;
+      // Mock Login for basic frontend project
+      const mockUid = `demo-${Math.random().toString(36).substr(2, 9)}`;
+      const mockUser: UserProfile = {
+        uid: mockUid,
+        email: 'demo@example.com',
+        name: 'Demo User',
+        role: role,
+        createdAt: new Date().toISOString(),
+      };
       
-      const allUsers = await jsonDb.read('users');
-      let existingUser = allUsers.find((u: any) => u.uid === firebaseUser.uid);
-      
-      if (!existingUser) {
-        const newUser: UserProfile = {
-          uid: firebaseUser.uid,
-          email: firebaseUser.email || '',
-          name: firebaseUser.displayName || 'Anonymous',
-          role: role,
-          createdAt: new Date().toISOString(),
-        };
-        await updateDbCollection('users', [...allUsers, newUser]);
-        setUser(newUser);
-        localStorage.setItem('demo_user_id', firebaseUser.uid);
-        setToast({ message: `Welcome to FarmFresh, ${newUser.name}!`, type: 'success' });
-      } else {
-        setUser(existingUser as UserProfile);
-        localStorage.setItem('demo_user_id', firebaseUser.uid);
-        setToast({ message: `Welcome back, ${existingUser.name}!`, type: 'success' });
-      }
+      const allUsers = localDb.read('users');
+      await updateDbCollection('users', [...allUsers, mockUser]);
+      setUser(mockUser);
+      localStorage.setItem('demo_user_id', mockUid);
+      setToast({ message: `Welcome to FarmFresh, ${mockUser.name}!`, type: 'success' });
       return null;
     } catch (error: any) {
-      console.error('Google login error:', error);
-      const errorCode = error.code;
-      const errorMessage = error.message || '';
-      
-      if (errorCode === 'auth/popup-blocked') {
-        return 'The login popup was blocked by your browser. Please allow popups for this site and try again.';
-      } else if (errorCode === 'auth/popup-closed-by-user' || errorMessage.includes('auth/popup-closed-by-user')) {
-        return 'The login window was closed before completion. Please try again.';
-      } else if (errorCode === 'auth/cancelled-by-user' || errorMessage.includes('auth/cancelled-by-user')) {
-        return 'Login was cancelled. Please try again.';
-      }
-      return errorMessage || 'An error occurred during Google login.';
+      console.error('Login error:', error);
+      return 'An error occurred during login.';
     }
   };
 
   const handleEmailAuth = async (role: 'farmer' | 'customer', mode: 'login' | 'signup', data: { email: string, password: string, username?: string }) => {
     try {
-      const currentDb = await jsonDb.readAll();
+      const currentDb = localDb.readAll();
       const users = currentDb.users || [];
 
       if (mode === 'signup') {
         const existingUser = users.find((u: any) => u.email === data.email);
         if (existingUser) return 'Email already registered.';
 
-        const newUserUid = `json-${Math.random().toString(36).substr(2, 9)}`;
+        const newUserUid = `demo-${Math.random().toString(36).substr(2, 9)}`;
         const newUser: UserProfile = {
           uid: newUserUid,
           email: data.email,
@@ -425,13 +405,12 @@ export default function App() {
       }
       return null;
     } catch (error: any) {
-      console.error('JSON auth error:', error);
+      console.error('Auth error:', error);
       return error.message || 'An unexpected error occurred.';
     }
   };
 
   const handleLogout = async () => {
-    await signOut(auth);
     setUser(null);
     setRoleSelection(null);
     localStorage.removeItem('demo_user_id');
@@ -439,7 +418,7 @@ export default function App() {
 
   const handleForgotPassword = async (email: string) => {
     try {
-      const users = await jsonDb.read('users');
+      const users = localDb.read('users');
       const user = users.find((u: any) => u.email === email);
       if (!user) {
         return 'No user found with this email address.';
@@ -449,7 +428,7 @@ export default function App() {
       return null;
     } catch (error: any) {
       console.error('Forgot password error:', error);
-      return error.message || 'An unexpected error occurred. Please try again.';
+      return 'An error occurred.';
     }
   };
 

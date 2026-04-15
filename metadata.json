@@ -1,5 +1,5 @@
 {
   "name": "Remix: FarmFresh Market",
-  "description": "A virtual farmer\u0027s market where customers can buy fresh produce directly from local farmers with integrated payout systems.",
+  "description": "A basic frontend demo of a virtual farmer's market. Uses local storage for data persistence and simulated payment workflows.",
   "requestFramePermissions": []
 }
